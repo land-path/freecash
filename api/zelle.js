@@ -1,0 +1,93 @@
+const axios = require('axios');
+
+module.exports = async (req, res) => {
+  const TIKTOK_PIXEL_ID = process.env.TIKTOK_PIXEL_ID_ZELLE || 'D41PHSBC77UA61AHK3NG';
+  const TIKTOK_ACCESS_TOKEN = process.env.TIKTOK_ACCESS_TOKEN_ZELLE;
+  
+  // CORS
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  
+  if (req.method === 'OPTIONS') {
+    return res.status(200).end();
+  }
+  
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  try {
+    const { event_name, ttclid, user_agent, page_url, referrer_url, event_id } = req.body;
+    
+    if (!TIKTOK_ACCESS_TOKEN) {
+      return res.status(500).json({ success: false, error: 'Token não configurado' });
+    }
+
+    const ip_address = req.headers['x-forwarded-for']?.split(',')[0] || req.headers['x-real-ip'] || '0.0.0.0';
+    
+    // Gerar event_id se não fornecido
+    const finalEventId = event_id || `${event_name}_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    
+    const payload = {
+      pixel_code: TIKTOK_PIXEL_ID,
+      event: event_name || 'CompleteRegistration',
+      event_id: finalEventId, // ✅ ADICIONADO
+      timestamp: new Date().toISOString(),
+      context: {
+        ad: {
+          callback: ttclid || '' // ✅ Aceita vazio ao invés de rejeitar
+        },
+        page: {
+          url: page_url || '',
+          referrer: referrer_url || ''
+        },
+        user: {
+          external_id: '',
+          phone_number: '',
+          email: '',
+          ip: ip_address,
+          user_agent: user_agent || ''
+        }
+      },
+      properties: {
+        content_type: 'product',
+        content_id: 'zelle-750',
+        value: event_name === 'Purchase' ? 750.00 : 1.00,
+        currency: 'USD'
+      }
+    };
+
+    console.log('📤 Enviando para TikTok:', JSON.stringify(payload, null, 2));
+
+    const response = await axios.post(
+      'https://business-api.tiktok.com/open_api/v1.3/pixel/track/',
+      payload,
+      {
+        headers: {
+          'Access-Token': TIKTOK_ACCESS_TOKEN,
+          'Content-Type': 'application/json'
+        },
+        timeout: 10000
+      }
+    );
+
+    console.log('✅ Resposta TikTok:', response.data);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Conversão registrada',
+      event_id: finalEventId,
+      tiktok_response: response.data
+    });
+
+  } catch (error) {
+    console.error('❌ Erro:', error.response?.data || error.message);
+    
+    return res.status(500).json({
+      success: false,
+      error: error.message,
+      details: error.response?.data
+    });
+  }
+};
